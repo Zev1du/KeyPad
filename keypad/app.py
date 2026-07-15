@@ -28,6 +28,40 @@ from keypad.engine import RemapEngine
 from keypad.hotkey import GlobalToggle
 from keypad.mapping import ControllerTarget, KeyMapping, Profile
 
+# Human-readable labels for the controller-target dropdown. Display-only: the stored
+# value is always the ControllerTarget enum, so profiles stay unchanged. Ordered so the
+# dropdown groups face buttons, bumpers/triggers, dpad, then sticks.
+TARGET_LABELS: dict[ControllerTarget, str] = {
+    ControllerTarget.A: "A button",
+    ControllerTarget.B: "B button",
+    ControllerTarget.X: "X button",
+    ControllerTarget.Y: "Y button",
+    ControllerTarget.LB: "Left bumper (LB)",
+    ControllerTarget.RB: "Right bumper (RB)",
+    ControllerTarget.LT: "Left trigger (LT)",
+    ControllerTarget.RT: "Right trigger (RT)",
+    ControllerTarget.LS: "Left stick click (LS)",
+    ControllerTarget.RS: "Right stick click (RS)",
+    ControllerTarget.BACK: "Back / View",
+    ControllerTarget.START: "Start / Menu",
+    ControllerTarget.GUIDE: "Guide (Xbox button)",
+    ControllerTarget.DPAD_UP: "D-pad - up",
+    ControllerTarget.DPAD_DOWN: "D-pad - down",
+    ControllerTarget.DPAD_LEFT: "D-pad - left",
+    ControllerTarget.DPAD_RIGHT: "D-pad - right",
+    ControllerTarget.LSTICK_UP: "Left stick - up",
+    ControllerTarget.LSTICK_DOWN: "Left stick - down",
+    ControllerTarget.LSTICK_LEFT: "Left stick - left",
+    ControllerTarget.LSTICK_RIGHT: "Left stick - right",
+    ControllerTarget.RSTICK_UP: "Right stick - up",
+    ControllerTarget.RSTICK_DOWN: "Right stick - down",
+    ControllerTarget.RSTICK_LEFT: "Right stick - left",
+    ControllerTarget.RSTICK_RIGHT: "Right stick - right",
+}
+# Reverse lookup: label text -> ControllerTarget.
+LABEL_TO_TARGET: dict[str, ControllerTarget] = {v: k for k, v in TARGET_LABELS.items()}
+
+
 def _app_dir() -> Path:
     """Directory the exe/script lives in, so profiles persist next to it (not in
     PyInstaller's temp extraction folder, which is wiped between runs)."""
@@ -68,23 +102,49 @@ class KeyCaptureThread(QThread):
 
 
 class CaptureKeyDialog(QDialog):
-    def __init__(self, parent=None) -> None:
+    """Add or edit one key -> controller-target mapping.
+
+    The controller-target dropdown is enabled from the start (no physical controller
+    needed - you just pick from the list). Key binding is on-demand via a "Press a key"
+    button. In edit mode both fields are prefilled, so OK is enabled immediately.
+    """
+
+    def __init__(
+        self,
+        parent=None,
+        initial_key: str | None = None,
+        initial_target: ControllerTarget | None = None,
+    ) -> None:
         super().__init__(parent)
-        self.setWindowTitle("Add mapping")
-        self.captured_key: str | None = None
+        editing = initial_key is not None
+        self.setWindowTitle("Edit mapping" if editing else "Add mapping")
+        self.captured_key: str | None = initial_key
+        self._thread: KeyCaptureThread | None = None
 
         layout = QVBoxLayout(self)
-        self._label = QLabel("Press a key...")
-        layout.addWidget(self._label)
 
+        # --- Controller target (always visible + enabled) ---
+        layout.addWidget(QLabel("Controller input:"))
         self._target_combo = QComboBox()
-        self._target_combo.addItems([t.value for t in ControllerTarget])
-        self._target_combo.setEnabled(False)
+        self._target_combo.addItems(list(TARGET_LABELS.values()))
+        if initial_target is not None:
+            self._target_combo.setCurrentText(TARGET_LABELS[initial_target])
         layout.addWidget(self._target_combo)
 
+        # --- Keyboard key (bind on demand) ---
+        layout.addWidget(QLabel("Keyboard key:"))
+        key_row = QHBoxLayout()
+        self._key_label = QLabel(initial_key if initial_key else "(none)")
+        self._capture_button = QPushButton("Press a key...")
+        self._capture_button.clicked.connect(self._start_capture)
+        key_row.addWidget(self._key_label, stretch=1)
+        key_row.addWidget(self._capture_button)
+        layout.addLayout(key_row)
+
+        # --- OK / Cancel ---
         buttons = QHBoxLayout()
-        self._ok_button = QPushButton("Add")
-        self._ok_button.setEnabled(False)
+        self._ok_button = QPushButton("Save" if editing else "Add")
+        self._ok_button.setEnabled(self.captured_key is not None)
         self._ok_button.clicked.connect(self.accept)
         cancel_button = QPushButton("Cancel")
         cancel_button.clicked.connect(self.reject)
@@ -92,21 +152,25 @@ class CaptureKeyDialog(QDialog):
         buttons.addWidget(cancel_button)
         layout.addLayout(buttons)
 
+    def _start_capture(self) -> None:
+        self._capture_button.setEnabled(False)
+        self._key_label.setText("Press any key...")
         self._thread = KeyCaptureThread()
         self._thread.captured.connect(self._on_captured)
         self._thread.start()
 
     def _on_captured(self, key_name: str) -> None:
         self.captured_key = key_name
-        self._label.setText(f"Captured: {key_name}")
-        self._target_combo.setEnabled(True)
+        self._key_label.setText(key_name)
+        self._capture_button.setEnabled(True)
         self._ok_button.setEnabled(True)
 
     def selected_target(self) -> ControllerTarget:
-        return ControllerTarget(self._target_combo.currentText())
+        return LABEL_TO_TARGET[self._target_combo.currentText()]
 
     def closeEvent(self, event) -> None:
-        self._thread.wait(50)
+        if self._thread is not None:
+            self._thread.wait(50)
         super().closeEvent(event)
 
 
@@ -156,18 +220,25 @@ class MainWindow(QMainWindow):
         layout.addLayout(profile_row)
 
         self._table = QTableWidget(0, 2)
-        self._table.setHorizontalHeaderLabels(["Key", "Controller Target"])
+        self._table.setHorizontalHeaderLabels(["Key", "Controller Input"])
         self._table.horizontalHeader().setStretchLastSection(True)
         self._table.setEditTriggers(QAbstractItemView.NoEditTriggers)
         self._table.setSelectionBehavior(QAbstractItemView.SelectRows)
+        self._table.cellDoubleClicked.connect(self._edit_mapping)
         layout.addWidget(self._table)
+
+        hint_row = QLabel("Double-click a row to change its key or controller input.")
+        layout.addWidget(hint_row)
 
         mapping_row = QHBoxLayout()
         add_button = QPushButton("Add mapping...")
         add_button.clicked.connect(self._add_mapping)
+        edit_button = QPushButton("Edit selected...")
+        edit_button.clicked.connect(self._edit_selected)
         remove_button = QPushButton("Remove selected")
         remove_button.clicked.connect(self._remove_selected)
         mapping_row.addWidget(add_button)
+        mapping_row.addWidget(edit_button)
         mapping_row.addWidget(remove_button)
         layout.addLayout(mapping_row)
 
@@ -238,17 +309,56 @@ class MainWindow(QMainWindow):
         row = self._table.rowCount()
         self._table.insertRow(row)
         self._table.setItem(row, 0, QTableWidgetItem(mapping.key))
-        self._table.setItem(row, 1, QTableWidgetItem(mapping.target.value))
+        label = TARGET_LABELS.get(mapping.target, mapping.target.value)
+        self._table.setItem(row, 1, QTableWidgetItem(label))
+
+    def _set_mapping(self, key: str, target: ControllerTarget, replacing_key: str | None = None) -> None:
+        """Insert/replace a mapping, keeping keys unique. In edit mode (`replacing_key`
+        given) the mapping keeps its original row position; any other row that already
+        uses the new key is removed so keys stay unique."""
+        new = KeyMapping(key=key, target=target)
+        mappings = self._profile.mappings
+
+        if replacing_key is not None:
+            # Drop any *other* row that collides with the new key, then overwrite in place.
+            result = []
+            placed = False
+            for m in mappings:
+                if m.key == replacing_key:
+                    result.append(new)  # overwrite this row's slot
+                    placed = True
+                elif m.key == key:
+                    continue  # collision with a different row -> drop it
+                else:
+                    result.append(m)
+            if not placed:  # original row vanished somehow; append as fallback
+                result.append(new)
+            self._profile.mappings = result
+        else:
+            # Add mode: replace an existing row with the same key, else append.
+            self._profile.mappings = [m for m in mappings if m.key != key] + [new]
+
+        self._refresh_table()
 
     def _add_mapping(self) -> None:
         dialog = CaptureKeyDialog(self)
         if dialog.exec() == QDialog.Accepted and dialog.captured_key:
-            target = dialog.selected_target()
-            self._profile.mappings = [
-                m for m in self._profile.mappings if m.key != dialog.captured_key
-            ]
-            self._profile.mappings.append(KeyMapping(key=dialog.captured_key, target=target))
-            self._refresh_table()
+            self._set_mapping(dialog.captured_key, dialog.selected_target())
+
+    def _edit_mapping(self, row: int, _column: int = 0) -> None:
+        if row < 0 or row >= len(self._profile.mappings):
+            return
+        current = self._profile.mappings[row]
+        dialog = CaptureKeyDialog(self, initial_key=current.key, initial_target=current.target)
+        if dialog.exec() == QDialog.Accepted and dialog.captured_key:
+            self._set_mapping(
+                dialog.captured_key, dialog.selected_target(), replacing_key=current.key
+            )
+
+    def _edit_selected(self) -> None:
+        rows = sorted({idx.row() for idx in self._table.selectedIndexes()})
+        if rows:
+            self._edit_mapping(rows[0])
 
     def _remove_selected(self) -> None:
         rows = sorted({idx.row() for idx in self._table.selectedIndexes()}, reverse=True)
