@@ -1,0 +1,4 @@
+vgamepad
+keyboard
+PySide6
+pyinstaller

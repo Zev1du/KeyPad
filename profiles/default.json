@@ -1,0 +1,63 @@
+{
+  "name": "default",
+  "suppress": true,
+  "toggle_hotkey": "f9",
+  "mappings": [
+    {
+      "key": "w",
+      "target": "LSTICK_UP"
+    },
+    {
+      "key": "s",
+      "target": "LSTICK_DOWN"
+    },
+    {
+      "key": "a",
+      "target": "LSTICK_LEFT"
+    },
+    {
+      "key": "d",
+      "target": "LSTICK_RIGHT"
+    },
+    {
+      "key": "space",
+      "target": "A"
+    },
+    {
+      "key": "left ctrl",
+      "target": "B"
+    },
+    {
+      "key": "e",
+      "target": "X"
+    },
+    {
+      "key": "q",
+      "target": "Y"
+    },
+    {
+      "key": "shift",
+      "target": "LB"
+    },
+    {
+      "key": "r",
+      "target": "RB"
+    },
+    {
+      "key": "f",
+      "target": "RT"
+    },
+    {
+      "key": "c",
+      "target": "LT"
+    },
+    {
+      "key": "tab",
+      "target": "BACK"
+    },
+    {
+      "key": "esc",
+      "target": "START"
+    }
+  ]
+}

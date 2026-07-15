@@ -1,0 +1,12 @@
+# Python
+.venv/
+__pycache__/
+*.pyc
+
+# PyInstaller build output
+build/
+dist/
+KeyPad.spec
+
+# Diagnostic scratch script
+diagnose_keys.py
